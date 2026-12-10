@@ -274,17 +274,7 @@ pub async fn diagnostics() -> Value {
         }
         _ => json!({"status":"failed","detail":"shell_failed"}),
     };
-    let browser = if chromium_executable().is_some() {
-        json!({"status":"not_checked","detail":"browser_installed"})
-    } else {
-        json!({"status":"missing_dependency","detail":"browser_missing"})
-    };
-    let desktop = if cfg!(target_os = "linux") && std::env::var_os("DISPLAY").is_none() {
-        json!({"status":"unsupported","detail":"no_display"})
-    } else {
-        json!({"status":"not_checked","detail":"desktop_permissions"})
-    };
-    json!({"shell":shell,"browser":browser,"desktop":desktop,"platform":std::env::consts::OS,
+    json!({"shell":shell,"platform":std::env::consts::OS,
         "arch":std::env::consts::ARCH,"version":env!("CARGO_PKG_VERSION")})
 }
 
@@ -355,7 +345,7 @@ pub async fn doctor(path: &Path) -> Result<()> {
     // This only authenticates a heartbeat; the web check validates the real SSE round trip.
     report_liveness(&client,&config,&selector).await.with_context(|| format!("Controller authentication/network check failed for {base}. Check credentials, HTTPS access and device revocation."))?;
     println!(
-        "Controller entry in use: {base}\nController authentication: OK\n{}\nRun the web connection check to test the task channel. Browser and desktop permissions are NOT tested by doctor.",
+        "Controller entry in use: {base}\nController authentication: OK\n{}\nRun the web connection check to test the task channel.",
         serde_json::to_string_pretty(&diagnostics().await)?
     );
     Ok(())
@@ -390,11 +380,11 @@ mod tests {
         assert!(lock(&path).is_ok());
     }
     #[tokio::test]
-    async fn diagnostics_checks_shell_but_never_claims_desktop_or_browser_ready() {
+    async fn diagnostics_checks_shell_without_browser_or_desktop_probes() {
         let result = diagnostics().await;
         assert_eq!(result["shell"]["status"], "ready");
-        assert_ne!(result["browser"]["status"], "ready");
-        assert_ne!(result["desktop"]["status"], "ready");
+        assert!(result.get("browser").is_none());
+        assert!(result.get("desktop").is_none());
     }
     #[test]
     fn random_credentials_are_distinct_and_not_printed_in_config_status() {

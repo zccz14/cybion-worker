@@ -1,8 +1,8 @@
 # Cybion Worker
 
-A single, SQLite-free execution binary for hosted Cybion. It receives Bash, Browser Control, Computer Use and View Image calls over an
+A single, SQLite-free execution binary for hosted Cybion. It receives Bash and View Image calls over an
 outbound SSE connection and returns results over HTTPS. The Controller may cancel a delivered call at any
-time: a queued execution never starts, a running Bash or Computer Use process
+time: a queued execution never starts, a running Bash process
 tree is terminated, and the call answers with a cancelled result. Run it as the
 OS account whose files and desktop you intend Cybion to access; it is not a
 sandbox or per-command approval system.
@@ -26,8 +26,7 @@ sandbox or per-command approval system.
    authorizing. Never approve a code someone else sends you.
 5. Cybion saves the configuration on the device automatically. The web guide
    tests task delivery, a fixed `echo` command and result upload before marking
-   command execution ready. Browser presence is **not** proof of browser control;
-   desktop permissions are reported as unchecked, never silently granted.
+   command execution ready. Browser and desktop automation are handled by standalone CLIs (`agent-browser` and `agent-desktop`) invoked through Bash rather than built-in Worker tools.
 
 Running the binary without arguments follows the same initialization flow and
 then stays in the foreground. Existing valid configuration is reused. Interrupted
@@ -111,17 +110,10 @@ The device secret used to poll pairing is separate from that credential.
 ## Platforms and capability limits
 
 Releases target macOS arm64/x86_64, Linux x86_64/aarch64 and Windows x86_64.
-Browser Control discovers Chrome, Chromium or Edge. Commands time out after
-30 seconds; a page whose renderer stops answering its DevTools socket is
-closed and replaced with a fresh tab before the timeout is reported, so a
-wedged page cannot stall the Worker. Desktop Control depends on
-OS permissions and an interactive desktop. Linux without an X11 display is
-reported as not applicable; macOS Accessibility/Automation and Windows desktop
-permissions must be configured explicitly; macOS Screen Recording permission is
-additionally required for screenshots. View Image reads PNG, JPEG, WebP, or
+View Image reads PNG, JPEG, WebP, or
 GIF files up to 4 MiB into the conversation; larger files report an error and
-should be resized first. Diagnostics never click/type on the user's current
-desktop or launch a browser to test it.
+should be resized first. For browser or desktop automation, install
+`agent-browser` and `agent-desktop` on the device and invoke them via Bash.
 
 ## Reliability and remote upgrades (0.2.0)
 
