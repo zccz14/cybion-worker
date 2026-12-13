@@ -729,7 +729,8 @@ async fn execute_call(call: &ToolCall, cancel: &mut watch::Receiver<bool>) -> Re
 async fn bash(arguments: &Value, cancel: &mut watch::Receiver<bool>) -> Result<Value> {
     let command = required_string(arguments, "command")?;
     let timeout = bash_timeout(arguments)?;
-    let process = if cfg!(windows) {
+    let envs = bash_env(arguments)?;
+    let mut process = if cfg!(windows) {
         let mut process = Command::new("cmd");
         process.args(["/C", command]);
         process
@@ -738,12 +739,38 @@ async fn bash(arguments: &Value, cancel: &mut watch::Receiver<bool>) -> Result<V
         process.args(["-lc", command]);
         process
     };
+    process.envs(envs);
     let output = process::output(process, timeout, "Bash command", cancel).await?;
     Ok(command_output(
         output.status.code(),
         &output.stdout,
         &output.stderr,
     ))
+}
+
+fn bash_env(arguments: &Value) -> Result<Vec<(&str, &str)>> {
+    let Some(value) = arguments.get("env") else {
+        return Ok(Vec::new());
+    };
+    let map = value
+        .as_object()
+        .context("env must be a JSON object mapping string keys to string values")?;
+    let mut envs = Vec::with_capacity(map.len());
+    for (key, raw) in map {
+        ensure!(
+            !key.is_empty() && !key.contains('=') && !key.contains('\0'),
+            "env key must be non-empty and cannot contain '=' or NUL"
+        );
+        let val = raw
+            .as_str()
+            .with_context(|| format!("env value for '{key}' must be a string"))?;
+        ensure!(
+            !val.contains('\0'),
+            "env value for '{key}' cannot contain NUL"
+        );
+        envs.push((key.as_str(), val));
+    }
+    Ok(envs)
 }
 
 // The command timeout runs from execution start; the controller dispatches the
@@ -949,6 +976,76 @@ access_token = "secret""#,
         .await
         .unwrap();
         assert!(result["stdout"].as_str().unwrap().contains("done"));
+    }
+
+    #[test]
+    fn bash_env_default_and_validation() {
+        assert!(bash_env(&json!({})).unwrap().is_empty());
+        assert!(bash_env(&json!({"env": {}})).unwrap().is_empty());
+        let args = json!({
+            "env": {"CYBION_TEST_A": "alpha", "CYBION_TEST_EMPTY": ""}
+        });
+        let parsed = bash_env(&args).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed.contains(&("CYBION_TEST_A", "alpha")));
+        assert!(parsed.contains(&("CYBION_TEST_EMPTY", "")));
+
+        for invalid in [
+            json!(null),
+            json!([]),
+            json!("A=1"),
+            json!(42),
+            json!({"A": 1}),
+            json!({"A": true}),
+            json!({"A": null}),
+            json!({"": "empty-key"}),
+            json!({"BAD=KEY": "val"}),
+            json!({"BAD\0KEY": "val"}),
+            json!({"OK": "bad\0val"}),
+        ] {
+            assert!(
+                bash_env(&json!({"env": invalid})).is_err(),
+                "expected error for {invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn bash_injects_optional_env_variables() {
+        let (_cancel, mut receiver) = watch::channel(false);
+        let command = if cfg!(windows) {
+            "echo %CYBION_TEST_A%:%CYBION_TEST_B%"
+        } else {
+            r#"printf '%s:%s:%s' "$CYBION_TEST_A" "$CYBION_TEST_B" "${CYBION_TEST_EMPTY+set}""#
+        };
+        let result = bash(
+            &json!({
+                "command": command,
+                "env": {
+                    "CYBION_TEST_A": "alpha",
+                    "CYBION_TEST_B": "beta-123",
+                    "CYBION_TEST_EMPTY": ""
+                }
+            }),
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["exit_code"], 0);
+        let expected = if cfg!(windows) {
+            "alpha:beta-123"
+        } else {
+            "alpha:beta-123:set"
+        };
+        assert_eq!(result["stdout"].as_str().unwrap().trim(), expected);
+
+        let error = bash(
+            &json!({"command": "echo hi", "env": {"BAD": 123}}),
+            &mut receiver,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("must be a string"), "{error}");
     }
 
     #[test]
